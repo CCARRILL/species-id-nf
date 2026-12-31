@@ -1,0 +1,38 @@
+# Nextflow
+.species_id_thresholds.json
+.nextflow/
+.nextflow.log*
+work/
+results/
+results_*/
+*.html
+timeline-*.html
+trace-*.txt
+dag-*.html
+report-*.html
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Databases and caches (never vendor the 4.46 GB Mash sketch or rMLST DB)
+databases/
+cache/
+*.msh
+!assets/test/**/*.msh
+db/
+
+# Editors / OS
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Secrets
+*.pem
+.env
+rmlst_credentials*
+pubmlst_api_key*

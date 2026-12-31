@@ -1,0 +1,3 @@
+Assembly_Accession	Organism_Name	ANI_Submitted_species	ANI_Best_ANI_match_Organism	Assembly_Refseq_Category	Assembly_Level	ANI_Comment	CheckM_species_tax_id
+GCF_900000001.1	Escherichia coli	Escherichia coli	Escherichia coli	reference	contig	type_strain	562
+GCF_900000002.1	Bacillus subtilis	Bacillus subtilis	Bacillus subtilis	reference	contig	type_strain	1423

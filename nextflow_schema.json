@@ -1,0 +1,124 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema",
+  "$id": "https://raw.githubusercontent.com/CCARRILL/species-id-nf/main/nextflow_schema.json",
+  "title": "species-id-nf pipeline parameters",
+  "description": "TYGS-inspired bacterial species identification from Illumina reads and/or assemblies.",
+  "type": "object",
+  "definitions": {
+    "input_output_options": {
+      "title": "Input/output options",
+      "type": "object",
+      "properties": {
+        "input": {
+          "type": "string",
+          "format": "file-path",
+          "description": "CSV samplesheet with columns sample,fastq_1,fastq_2,assembly.",
+          "help_text": "Each row must provide paired FASTQ reads and/or an assembly FASTA."
+        },
+        "outdir": {
+          "type": "string",
+          "default": "./results",
+          "description": "Directory for per-sample reports and the combined summary TSV."
+        }
+      },
+      "required": ["input"]
+    },
+    "database_options": {
+      "title": "Reference databases",
+      "type": "object",
+      "properties": {
+        "mash_db": {
+          "type": "string",
+          "description": "Path to RefSeq_bacteria_v237.msh. Reuse an existing local copy; the 4.46 GB sketch is not vendored."
+        },
+        "assembly_report": {
+          "type": "string",
+          "description": "FRDR/RefSeq assembly_report.txt mapping accessions to organism names."
+        },
+        "rrna16s_fasta": {
+          "type": "string",
+          "description": "NCBI RefSeq 16S Targeted Loci FASTA."
+        },
+        "local_reference_dir": {
+          "type": "string",
+          "description": "Optional directory of local reference FASTA files used instead of NCBI Datasets downloads."
+        },
+        "genome_cache_dir": {
+          "type": "string",
+          "description": "Cache directory for downloaded NCBI genomes."
+        }
+      }
+    },
+    "threshold_options": {
+      "title": "Identification thresholds",
+      "type": "object",
+      "properties": {
+        "ani_species_pct": {
+          "type": "number",
+          "default": 95.0,
+          "description": "ANI percent at or above which a genome is treated as the same species, provided aligned fraction is sufficient. Goris 2007; Richter & Rossello-Mora 2009; Jain 2018."
+        },
+        "ani_borderline_low_pct": {
+          "type": "number",
+          "default": 94.0,
+          "description": "ANI values from this bound up to ani_species_pct are borderline and require manual review."
+        },
+        "ani_min_aligned_fraction_pct": {
+          "type": "number",
+          "default": 50.0,
+          "description": "Minimum skani aligned fraction required before an ANI hit can confirm a species."
+        },
+        "mash_species_distance": {
+          "type": "number",
+          "default": 0.05,
+          "description": "Mash distance consistent with same-species ANI (~95%). Ondov 2016."
+        },
+        "mash_borderline_distance": {
+          "type": "number",
+          "default": 0.07,
+          "description": "Mash distance treated as borderline."
+        },
+        "rrna16s_species_pct": {
+          "type": "number",
+          "default": 98.7,
+          "description": "16S identity used only as a species-level screen. Kim 2014; Yarza 2014. Never decides a species call alone."
+        },
+        "rrna16s_genus_pct": {
+          "type": "number",
+          "default": 94.5,
+          "description": "16S identity used as a genus-level screen. Yarza 2014."
+        }
+      }
+    },
+    "rmlst_options": {
+      "title": "Optional rMLST",
+      "type": "object",
+      "properties": {
+        "run_rmlst": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable the optional rMLST stage. Off by default."
+        },
+        "rmlst_db": {
+          "type": "string",
+          "description": "User-supplied rMLST allele database obtained after PubMLST registration. Never vendored or auto-downloaded."
+        },
+        "rmlst_use_api": {
+          "type": "boolean",
+          "default": false,
+          "description": "Opt in to the PubMLST rMLST species-ID REST API. This uploads the assembly to PubMLST."
+        },
+        "rmlst_api_token": {
+          "type": "string",
+          "description": "Optional API token. Prefer the RMLST_API_TOKEN environment variable or a Nextflow secret. Never hardcode credentials."
+        }
+      }
+    }
+  },
+  "allOf": [
+    { "$ref": "#/definitions/input_output_options" },
+    { "$ref": "#/definitions/database_options" },
+    { "$ref": "#/definitions/threshold_options" },
+    { "$ref": "#/definitions/rmlst_options" }
+  ]
+}
