@@ -1,0 +1,4 @@
+sample,fastq_1,fastq_2,assembly
+isolate_asm,,,assemblies/isolate_match.fna
+isolate_both,reads/isolate_match_R1.fastq.gz,reads/isolate_match_R2.fastq.gz,assemblies/isolate_match.fna
+isolate_reads,reads/isolate_reads_R1.fastq.gz,reads/isolate_reads_R2.fastq.gz,

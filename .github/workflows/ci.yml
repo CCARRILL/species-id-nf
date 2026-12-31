@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Nextflow
+        run: |
+          curl -fsSL https://get.nextflow.io | bash
+          sudo mv nextflow /usr/local/bin/
+          nextflow -version
+      - name: Lint
+        run: bash bin/lint_pipeline.sh
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nextflow
+        run: |
+          curl -fsSL https://get.nextflow.io | bash
+          sudo mv nextflow /usr/local/bin/
+          nextflow -version
+      - name: Run pipeline test profile
+        run: nextflow run . -profile test,docker --outdir ./results
+      - name: Check outputs
+        run: |
+          test -s results/species_id_summary.tsv
+          test -s results/isolate_asm/isolate_asm_report.txt
+          test -s results/isolate_both/isolate_both_report.txt
+          test -s results/isolate_reads/isolate_reads_report.txt
+          cat results/species_id_summary.tsv

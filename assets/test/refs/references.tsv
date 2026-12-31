@@ -1,0 +1,3 @@
+accession	fasta	species	organism_name	is_type_strain	type_display	refseq_category	assembly_level
+GCF_900000001.1	GCF_900000001.1.fna	Escherichia coli	Escherichia coli	true	type strain of Escherichia coli	reference	contig
+GCF_900000002.1	GCF_900000002.1.fna	Bacillus subtilis	Bacillus subtilis	true	type strain of Bacillus subtilis	reference	contig
