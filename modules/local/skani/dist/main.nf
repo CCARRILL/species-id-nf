@@ -9,7 +9,7 @@ process SKANI_DIST {
     tuple val(meta), path(assembly), path(ref_files), path(refs_json), path(refs_list)
 
     output:
-    tuple val(meta), path("${meta.id}.skani.tsv"), path(refs_json), emit: dist
+    tuple val(meta), path("${meta.id}.skani.tsv"), path(refs_json), path("${meta.id}.skani.log"), emit: dist
     path "versions.yml", emit: versions
 
     script:
@@ -17,9 +17,12 @@ process SKANI_DIST {
     # Drop the placeholder empty reference if it was created.
     grep -v 'EMPTY.fna.gz' ${refs_list} > refs.clean.list || true
     if [ -s refs.clean.list ]; then
-        skani dist -t ${task.cpus} -q ${assembly} --rl refs.clean.list --min-af 15 -o ${meta.id}.skani.tsv
+        # skani can skip an unreadable reference and still exit 0. Keep stderr
+        # so parse_skani can treat skipped files as failed comparisons.
+        skani dist -t ${task.cpus} -q ${assembly} --rl refs.clean.list --min-af 15 -o ${meta.id}.skani.tsv 2> ${meta.id}.skani.log
     else
         printf 'Ref_file\\tQuery_file\\tANI\\tAlign_fraction_ref\\tAlign_fraction_query\\n' > ${meta.id}.skani.tsv
+        echo 'no readable references supplied to skani' > ${meta.id}.skani.log
     fi
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
@@ -30,6 +33,7 @@ process SKANI_DIST {
     stub:
     """
     printf 'Ref_file\\tQuery_file\\tANI\\tAlign_fraction_ref\\tAlign_fraction_query\\n' > ${meta.id}.skani.tsv
+    touch ${meta.id}.skani.log
     echo '"${task.process}": stub' > versions.yml
     """
 }

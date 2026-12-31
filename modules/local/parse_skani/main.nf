@@ -6,7 +6,7 @@ process PARSE_SKANI {
     container "quay.io/biocontainers/python:3.12.12"
 
     input:
-    tuple val(meta), path(skani_tsv), path(refs_json)
+    tuple val(meta), path(skani_tsv), path(refs_json), path(skani_log)
 
     output:
     tuple val(meta), path("${meta.id}.ani.json"), emit: json
@@ -14,7 +14,7 @@ process PARSE_SKANI {
 
     script:
     """
-    parse_skani.py --skani-tsv ${skani_tsv} --refs-json ${refs_json} --out-json ${meta.id}.ani.json
+    parse_skani.py --skani-tsv ${skani_tsv} --refs-json ${refs_json} --skani-log ${skani_log} --out-json ${meta.id}.ani.json
     cat <<-END_VERSIONS > versions.yml
     "${task.process}":
         python: \$(python3 --version | sed 's/Python //')

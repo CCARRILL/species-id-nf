@@ -123,6 +123,107 @@ def test_complete_low_ani_can_still_be_novel() -> None:
     print("complete low-ANI evidence can still be called novel")
 
 
+def test_query_failure_blocks_novelty() -> None:
+    ani = {
+        "hits": [
+            {
+                "species": "Escherichia coli",
+                "genus": "Escherichia",
+                "accession": "GCF_000005845.2",
+                "ani_pct": 78.0,
+                "max_align_fraction_pct": 60.0,
+                "is_type_strain": True,
+            }
+        ],
+        "best_hit": {
+            "species": "Escherichia coli",
+            "genus": "Escherichia",
+            "accession": "GCF_000005845.2",
+            "ani_pct": 78.0,
+            "max_align_fraction_pct": 60.0,
+        },
+        "download_failures": [],
+        "query_failures": ["Salmonella enterica type-strain query (HTTP 429 after 6 attempts)"],
+        "comparison_failures": [],
+        "comparisons_succeeded": 1,
+        "genomes_selected": 1,
+    }
+    rec = reconcile_evidence(mash_far(), rrna_none(), ani, THRESHOLDS)
+    assert rec["verdict"] != "likely novel species", rec
+    assert rec["verdict"] == "ambiguous / check manually", rec
+    assert any("Salmonella enterica" in d for d in rec["disagreements"]), rec
+    print("reconcile blocks novelty when an NCBI candidate search failed")
+
+
+def test_empty_search_is_not_a_query_failure() -> None:
+    from fetch_ncbi_genomes import http_get_json
+    import fetch_ncbi_genomes as fetch
+
+    class FakeClient:
+        def get_json(self, url: str):
+            return {}
+
+    fetch.CLIENT = FakeClient()
+    data, err = http_get_json("https://example.invalid/empty")
+    assert err is None, err
+    assert data == {}, data
+    print("successful empty NCBI search is not recorded as a query failure")
+
+
+def test_http_error_is_a_query_failure() -> None:
+    from ncbi_http import NcbiRequestError
+    import fetch_ncbi_genomes as fetch
+
+    class FakeClient:
+        def get_json(self, url: str):
+            raise NcbiRequestError(url, "HTTP 404", 404)
+
+    fetch.CLIENT = FakeClient()
+    data, err = fetch.http_get_json("https://example.invalid/missing")
+    assert data is None
+    assert err and "404" in err, err
+    print("HTTP 404 candidate search is recorded as a query failure")
+
+
+def test_skani_skip_is_a_comparison_failure() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_path = Path(tmp)
+        refs = {
+            "genomes": [
+                {"accession": "GCF_GOOD.1", "fasta_path": "GCF_GOOD.1.fna.gz", "species": "Escherichia coli"},
+                {"accession": "GCF_BAD.1", "fasta_path": "GCF_BAD.1.fna.gz", "species": "Salmonella enterica"},
+            ],
+            "download_failures": [],
+            "query_failures": [],
+        }
+        (tmp_path / "refs.json").write_text(json.dumps(refs))
+        (tmp_path / "skani.tsv").write_text(
+            "Ref_file\tQuery_file\tANI\tAlign_fraction_ref\tAlign_fraction_query\n"
+            "GCF_GOOD.1.fna.gz\tquery.fna\t78.0\t60.0\t60.0\n"
+        )
+        (tmp_path / "skani.log").write_text(
+            "WARN   GCF_BAD.1.fna.gz is not a valid fasta/fastq file; skipping.\n"
+        )
+        out_json = tmp_path / "ani.json"
+        subprocess.run(
+            [
+                sys.executable,
+                str(ROOT / "bin" / "parse_skani.py"),
+                "--skani-tsv", str(tmp_path / "skani.tsv"),
+                "--refs-json", str(tmp_path / "refs.json"),
+                "--skani-log", str(tmp_path / "skani.log"),
+                "--out-json", str(out_json),
+            ],
+            check=True,
+        )
+        ani = json.loads(out_json.read_text())
+        assert "GCF_BAD.1" in ani["comparison_failures"], ani
+        rec = reconcile_evidence(mash_far(), rrna_none(), ani, THRESHOLDS)
+        assert rec["verdict"] != "likely novel species", rec
+        assert rec["verdict"] == "ambiguous / check manually", rec
+        print("skani skip of an unreadable reference blocks a novel-species verdict")
+
+
 def test_fetch_records_simulated_failure() -> None:
     refs = ROOT / "assets" / "test" / "refs"
     with tempfile.TemporaryDirectory() as tmp:
@@ -158,6 +259,10 @@ def main() -> int:
     test_reconcile_blocks_novelty_on_download_failure()
     test_complete_low_ani_can_still_be_novel()
     test_fetch_records_simulated_failure()
+    test_query_failure_blocks_novelty()
+    test_empty_search_is_not_a_query_failure()
+    test_http_error_is_a_query_failure()
+    test_skani_skip_is_a_comparison_failure()
     print("download-failure regression tests passed")
     return 0
 

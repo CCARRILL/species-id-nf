@@ -28,6 +28,7 @@ from ncbi_http import NcbiClient, NcbiRequestError  # noqa: E402
 from speciesid_lib import (  # noqa: E402
     dump_json,
     extract_genus,
+    fasta_is_readable,
     is_named_species,
     normalize_species_name,
 )
@@ -47,8 +48,8 @@ def http_get_json(url: str) -> tuple[Optional[dict[str, Any]], Optional[str]]:
     try:
         return CLIENT.get_json(url), None
     except NcbiRequestError as exc:
-        if exc.status in {400, 404}:
-            return None, None
+        # A successful empty report is HTTP 200 with no assemblies. HTTP 400/404
+        # is a failed search, not evidence that the species has no references.
         return None, str(exc)
     except Exception as exc:
         return None, str(exc)
@@ -314,6 +315,13 @@ def main() -> int:
             else:
                 with src.open("rb") as inf, gzip.open(dest, "wb") as out:
                     shutil.copyfileobj(inf, out)
+            readable, read_detail = fasta_is_readable(dest)
+            if not readable:
+                outcome["status"] = "download_failed"
+                outcome["detail"] = read_detail
+                download_failures.append(gm["accession"])
+                outcomes.append(outcome)
+                continue
             gm["fasta_path"] = dest.name
             gm["fetch_status"] = "local"
             ref_files.append(dest.name)
@@ -323,11 +331,26 @@ def main() -> int:
             continue
 
         cached = cache_dir / f"{gm['accession']}.fna.gz"
+        used_cache = False
         if cached.exists() and cached.stat().st_size > 1000:
-            shutil.copyfile(cached, dest)
-            outcome["status"] = "cached"
-        else:
+            ok_cache, cache_detail = fasta_is_readable(cached)
+            if ok_cache:
+                shutil.copyfile(cached, dest)
+                outcome["status"] = "cached"
+                used_cache = True
+            else:
+                print(
+                    f"WARNING: cached genome {gm['accession']} is unreadable ({cache_detail}); re-downloading",
+                    file=sys.stderr,
+                )
+                cached.unlink(missing_ok=True)
+        if not used_cache:
             ok, detail = download_genome(gm["accession"], dest)
+            if ok:
+                readable, read_detail = fasta_is_readable(dest)
+                if not readable:
+                    ok = False
+                    detail = read_detail
             if ok:
                 shutil.copyfile(dest, cached)
                 outcome["status"] = "downloaded"
@@ -338,6 +361,14 @@ def main() -> int:
                 outcomes.append(outcome)
                 print(f"WARNING: could not fetch {gm['accession']}: {detail}", file=sys.stderr)
                 continue
+        readable, read_detail = fasta_is_readable(dest)
+        if not readable:
+            outcome["status"] = "download_failed"
+            outcome["detail"] = read_detail
+            download_failures.append(gm["accession"])
+            outcomes.append(outcome)
+            print(f"WARNING: reference {gm['accession']} is not readable FASTA: {read_detail}", file=sys.stderr)
+            continue
         gm["fasta_path"] = dest.name
         gm["fetch_status"] = outcome["status"]
         ref_files.append(dest.name)

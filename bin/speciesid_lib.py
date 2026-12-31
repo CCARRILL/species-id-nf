@@ -97,6 +97,31 @@ def parse_fasta_records(fasta_path: Path) -> list[tuple[str, str]]:
     return records
 
 
+def fasta_is_readable(fasta_path: Path) -> tuple[bool, str]:
+    """Return whether a FASTA (plain or gzip) decompresses and contains sequence.
+
+    Cached or partially written genomes can look present on disk and still be
+    unreadable to skani, which may skip them and exit 0.
+    """
+    try:
+        records = parse_fasta_records(fasta_path)
+    except Exception as exc:
+        return False, f"could not parse FASTA: {exc}"
+    if not records:
+        return False, "FASTA contained no records"
+    total = sum(len(seq) for _, seq in records)
+    if total < 1:
+        return False, "FASTA contained no sequence"
+    allowed = set("ACGTUNRYSWKMBDHVacgtunryswkmbdhv-.")
+    for header, seq in records:
+        if not header:
+            return False, "FASTA record missing header"
+        bad = [ch for ch in seq if ch not in allowed]
+        if bad:
+            return False, f"FASTA contains non-nucleotide characters in {header}"
+    return True, ""
+
+
 def fasta_stats(fasta_path: Path) -> dict[str, Any]:
     lengths: list[int] = []
     cur_len = 0
