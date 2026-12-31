@@ -15,7 +15,9 @@ process FETCH_NCBI_GENOMES {
 
     script:
     def local_arg = params.local_reference_dir ? "--local-refs ${local_refs}" : ""
-    def exclude_args = params.exclude_species ? params.exclude_species.toString().split(',').collect { "--exclude-species '${it.trim()}'" }.join(' ') : ''
+    def exclude_args = params.exclude_species ? params.exclude_species.toString().split(',').collect { token -> "--exclude-species '${token.trim()}'" }.join(' ') : ''
+    def api_key = params.ncbi_api_key ?: ''
+    def fail_args = params.simulate_download_failure ? "--simulate-download-failure ${params.simulate_download_failure}" : ''
     """
     mkdir -p refs cache
     fetch_ncbi_genomes.py \\
@@ -26,6 +28,8 @@ process FETCH_NCBI_GENOMES {
         ${local_arg} \\
         --max-per-species ${params.max_genomes_per_species} \\
         --max-genus-neighbors ${params.max_genus_neighbors} \\
+        --ncbi-api-key '${api_key}' \\
+        ${fail_args} \\
         ${exclude_args} \\
         --out-json refs.json \\
         --out-list refs.list

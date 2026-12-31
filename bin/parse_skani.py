@@ -54,11 +54,29 @@ def main() -> int:
                     "max_align_fraction_pct": round(max(af_ref, af_qry), 2),
                 })
     hits.sort(key=lambda h: (h["ani_pct"], h["max_align_fraction_pct"]), reverse=True)
+
+    downloaded = [gm.get("accession") for gm in refs.get("genomes", []) if gm.get("accession")]
+    compared_accessions = {h["accession"] for h in hits}
+    # skani omits pairs below --min-af; those are completed comparisons, not failures.
+    # A comparison failure is a downloaded genome whose FASTA never reached skani.
+    comparison_failures = []
+    for gm in refs.get("genomes", []):
+        fasta_name = Path(gm.get("fasta_path", "")).name
+        if not fasta_name or fasta_name == "EMPTY.fna.gz":
+            comparison_failures.append(gm.get("accession") or fasta_name or "unknown")
+
     result = {
         "tool": "skani",
         "queried_species": refs.get("queried_species", []),
         "excluded_species": refs.get("excluded_species", []),
         "reference_genomes_tested": len(refs.get("genomes", [])),
+        "genomes_selected": refs.get("genomes_selected", len(refs.get("genomes", []))),
+        "download_failures": refs.get("download_failures", []),
+        "query_failures": refs.get("query_failures", []),
+        "comparison_failures": comparison_failures,
+        "comparisons_succeeded": len(downloaded) - len(comparison_failures),
+        "compared_accessions": sorted(compared_accessions),
+        "outcomes": refs.get("outcomes", []),
         "hits": hits,
         "best_hit": hits[0] if hits else None,
     }

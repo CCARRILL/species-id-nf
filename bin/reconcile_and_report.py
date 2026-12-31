@@ -85,6 +85,12 @@ def main() -> int:
         "assembly_bp": asm_stats.get("total_bp", ""),
         "assembly_contigs": asm_stats.get("contigs", ""),
         "disagreements_count": len(rec.get("disagreements", [])),
+        "reference_download_failures": ",".join(rec.get("reference_download_failures") or []),
+        "reference_query_failures": ",".join(rec.get("reference_query_failures") or []),
+        "reference_comparison_failures": ",".join(rec.get("reference_comparison_failures") or []),
+        "ani_comparisons_succeeded": rec.get("ani_comparisons_succeeded", ""),
+        "incomplete_ani_evidence": rec.get("incomplete_ani_evidence", False),
+        "rrna16s_recovered": bool(r16s_b),
     }
     tsv_path = outdir / f"{args.sample}_summary.tsv"
     with tsv_path.open("w", encoding="utf-8", newline="") as fh:
@@ -133,6 +139,21 @@ def main() -> int:
             )
     else:
         lines.append("  - No skani hits above 15% aligned fraction.")
+    download_failures = ani.get("download_failures") or []
+    query_failures = ani.get("query_failures") or []
+    comparison_failures = ani.get("comparison_failures") or []
+    if download_failures or query_failures or comparison_failures:
+        lines.append("  REFERENCE RETRIEVAL FAILURES (incomplete ANI evidence; novelty calls are blocked):")
+        for acc in download_failures:
+            lines.append(f"    ! download failed: {acc}")
+        for item in query_failures:
+            lines.append(f"    ! NCBI query failed: {item}")
+        for acc in comparison_failures:
+            lines.append(f"    ! ANI comparison failed: {acc}")
+    else:
+        lines.append(
+            f"  Successful ANI comparisons: {ani.get('comparisons_succeeded', ani.get('reference_genomes_tested', 0))}"
+        )
 
     lines += [
         "",

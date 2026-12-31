@@ -15,17 +15,16 @@ import csv
 import gzip
 import io
 import json
+import os
 import shutil
 import sys
-import time
-import urllib.error
 import urllib.parse
-import urllib.request
 import zipfile
 from pathlib import Path
 from typing import Any, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ncbi_http import NcbiClient, NcbiRequestError  # noqa: E402
 from speciesid_lib import (  # noqa: E402
     dump_json,
     extract_genus,
@@ -36,30 +35,23 @@ from speciesid_lib import (  # noqa: E402
 NCBI_DATASETS_API = "https://api.ncbi.nlm.nih.gov/datasets/v2/genome"
 
 
-def http_get(url: str, timeout: int = 60) -> Optional[bytes]:
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "species-id-nf/1.0"})
-    for attempt in range(1, 4):
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                if resp.status == 200:
-                    return resp.read()
-        except urllib.error.HTTPError as exc:
-            if exc.code in {400, 404}:
-                return None
-        except Exception:
-            pass
-        time.sleep(1.5 * attempt)
-    return None
+CLIENT = NcbiClient()
 
 
-def http_get_json(url: str) -> Optional[dict[str, Any]]:
-    raw = http_get(url, timeout=30)
-    if not raw:
-        return None
+def http_get_json(url: str) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+    """Return (json, error). error is set only when the request itself failed.
+
+    A successful empty report is (dict_or_None, None), which is distinct from a
+    rate-limit or network failure.
+    """
     try:
-        return json.loads(raw.decode("utf-8"))
-    except Exception:
-        return None
+        return CLIENT.get_json(url), None
+    except NcbiRequestError as exc:
+        if exc.status in {400, 404}:
+            return None, None
+        return None, str(exc)
+    except Exception as exc:
+        return None, str(exc)
 
 
 def assembly_rank_key(report: dict[str, Any]) -> tuple:
@@ -79,8 +71,9 @@ def query_ncbi_candidate_genomes(
     exclude_species: set[str],
     max_per_species: int,
     max_genus_neighbors: int,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[str]]:
     selected: dict[str, dict[str, Any]] = {}
+    query_failures: list[str] = []
     excluded_norm = {s.lower() for s in exclude_species}
 
     def add_report(rep: dict[str, Any], queried_for: str) -> bool:
@@ -112,21 +105,27 @@ def query_ncbi_candidate_genomes(
             continue
         enc = urllib.parse.quote(sp)
         reports: list[dict[str, Any]] = []
-        j = http_get_json(
+        j, err = http_get_json(
             f"{NCBI_DATASETS_API}/taxon/{enc}/dataset_report?filters.assembly_source=refseq&filters.from_type=true&filters.exclude_atypical=true&page_size=10"
         )
+        if err:
+            query_failures.append(f"{sp} type-strain query ({err})")
         if j and j.get("reports"):
             reports.extend(j["reports"])
         if len(reports) < max_per_species:
-            j2 = http_get_json(
+            j2, err2 = http_get_json(
                 f"{NCBI_DATASETS_API}/taxon/{enc}/dataset_report?filters.assembly_source=refseq&filters.reference_only=true&page_size=5"
             )
+            if err2:
+                query_failures.append(f"{sp} reference query ({err2})")
             if j2 and j2.get("reports"):
                 reports.extend(j2["reports"])
         if not reports:
-            j3 = http_get_json(
+            j3, err3 = http_get_json(
                 f"{NCBI_DATASETS_API}/taxon/{enc}/dataset_report?filters.from_type=true&page_size=5"
             )
+            if err3:
+                query_failures.append(f"{sp} GenBank type query ({err3})")
             if j3 and j3.get("reports"):
                 reports.extend(j3["reports"])
 
@@ -143,9 +142,12 @@ def query_ncbi_candidate_genomes(
     if fallback_genera and (len(selected) < 4 or exclude_species):
         for genus in fallback_genera[:2]:
             enc = urllib.parse.quote(genus)
-            j = http_get_json(
+            j, err = http_get_json(
                 f"{NCBI_DATASETS_API}/taxon/{enc}/dataset_report?filters.assembly_source=refseq&filters.from_type=true&filters.exclude_atypical=true&page_size=40"
             )
+            if err:
+                query_failures.append(f"genus:{genus} type-strain query ({err})")
+                continue
             if not j or not j.get("reports"):
                 continue
             ranked = sorted(j["reports"], key=assembly_rank_key, reverse=True)
@@ -162,27 +164,28 @@ def query_ncbi_candidate_genomes(
                         break
             print(f"Added {added} congeneric type-strain genome(s) for genus '{genus}'")
 
-    return list(selected.values())
+    return list(selected.values()), query_failures
 
 
-def download_genome(acc: str, dest: Path) -> bool:
+def download_genome(acc: str, dest: Path) -> tuple[bool, str]:
     url = f"{NCBI_DATASETS_API}/accession/{urllib.parse.quote(acc)}/download?include_annotation_type=GENOME_FASTA"
-    raw = http_get(url, timeout=120)
-    if not raw:
-        return False
+    try:
+        raw = CLIENT.get(url, timeout=120, accept="application/zip")
+    except Exception as exc:
+        return False, str(exc)
     try:
         with zipfile.ZipFile(io.BytesIO(raw)) as zf:
             fna_members = [m for m in zf.namelist() if m.endswith(".fna")]
             if not fna_members:
-                return False
+                return False, "download zip contained no .fna"
             tmp = dest.with_suffix(".gz.tmp")
             with zf.open(fna_members[0]) as src, gzip.open(tmp, "wb", compresslevel=5) as dst:
                 shutil.copyfileobj(src, dst)
             tmp.replace(dest)
-            return True
+            return True, ""
     except Exception as exc:
         print(f"Download error for {acc}: {exc}", file=sys.stderr)
-        return False
+        return False, str(exc)
 
 
 def load_local_refs(local_dir: Path, exclude_species: set[str]) -> list[dict[str, Any]]:
@@ -197,8 +200,6 @@ def load_local_refs(local_dir: Path, exclude_species: set[str]) -> list[dict[str
                 if sp.lower() in excluded_norm:
                     continue
                 fasta = local_dir / row["fasta"]
-                if not fasta.exists():
-                    continue
                 selected.append({
                     "accession": row.get("accession") or fasta.stem,
                     "organism_name": row.get("organism_name") or sp,
@@ -239,9 +240,15 @@ def main() -> int:
     p.add_argument("--max-per-species", type=int, default=2)
     p.add_argument("--max-genus-neighbors", type=int, default=6)
     p.add_argument("--exclude-species", action="append", default=[])
+    p.add_argument("--ncbi-api-key", default="")
+    p.add_argument("--simulate-download-failure", action="append", default=[],
+                   help="Accession to treat as a failed download (regression testing).")
     p.add_argument("--out-json", required=True)
     p.add_argument("--out-list", required=True)
     args = p.parse_args()
+
+    global CLIENT
+    CLIENT = NcbiClient(api_key=args.ncbi_api_key or os.environ.get("NCBI_API_KEY") or "")
 
     mash = json.loads(Path(args.mash_json).read_text())
     rrna = json.loads(Path(args.rrna_json).read_text())
@@ -265,40 +272,77 @@ def main() -> int:
     cache_dir = Path(args.cache_dir) if args.cache_dir else outdir / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
 
+    query_failures: list[str] = []
     if args.local_refs:
         candidates = load_local_refs(Path(args.local_refs), exclude)
     else:
-        candidates = query_ncbi_candidate_genomes(
+        candidates, query_failures = query_ncbi_candidate_genomes(
             cand_species, fallback_genera, exclude, args.max_per_species, args.max_genus_neighbors
         )
 
+    simulate_fail = {a.strip() for a in args.simulate_download_failure if a and a.strip()}
     ref_files: list[str] = []
     kept: list[dict[str, Any]] = []
+    outcomes: list[dict[str, Any]] = []
+    download_failures: list[str] = []
     for gm in candidates:
         dest = outdir / f"{gm['accession']}.fna.gz"
+        outcome = {
+            "accession": gm["accession"],
+            "species": gm.get("species", ""),
+            "status": "pending",
+            "detail": "",
+        }
+        if gm["accession"] in simulate_fail:
+            outcome["status"] = "download_failed"
+            outcome["detail"] = "simulated download failure"
+            download_failures.append(gm["accession"])
+            outcomes.append(outcome)
+            print(f"WARNING: simulated download failure for {gm['accession']}", file=sys.stderr)
+            continue
+
         if gm.get("local_fasta"):
             src = Path(gm["local_fasta"])
+            if not src.exists():
+                outcome["status"] = "download_failed"
+                outcome["detail"] = f"local reference missing: {src}"
+                download_failures.append(gm["accession"])
+                outcomes.append(outcome)
+                continue
             if str(src).endswith(".gz"):
                 shutil.copyfile(src, dest)
             else:
                 with src.open("rb") as inf, gzip.open(dest, "wb") as out:
                     shutil.copyfileobj(inf, out)
             gm["fasta_path"] = dest.name
+            gm["fetch_status"] = "local"
             ref_files.append(dest.name)
             kept.append(gm)
+            outcome["status"] = "local"
+            outcomes.append(outcome)
             continue
 
         cached = cache_dir / f"{gm['accession']}.fna.gz"
         if cached.exists() and cached.stat().st_size > 1000:
             shutil.copyfile(cached, dest)
-        elif download_genome(gm["accession"], dest):
-            shutil.copyfile(dest, cached)
+            outcome["status"] = "cached"
         else:
-            print(f"WARNING: could not fetch {gm['accession']}", file=sys.stderr)
-            continue
+            ok, detail = download_genome(gm["accession"], dest)
+            if ok:
+                shutil.copyfile(dest, cached)
+                outcome["status"] = "downloaded"
+            else:
+                outcome["status"] = "download_failed"
+                outcome["detail"] = detail
+                download_failures.append(gm["accession"])
+                outcomes.append(outcome)
+                print(f"WARNING: could not fetch {gm['accession']}: {detail}", file=sys.stderr)
+                continue
         gm["fasta_path"] = dest.name
+        gm["fetch_status"] = outcome["status"]
         ref_files.append(dest.name)
         kept.append(gm)
+        outcomes.append(outcome)
 
     Path(args.out_list).write_text("\n".join(ref_files) + ("\n" if ref_files else ""), encoding="utf-8")
     dump_json(Path(args.out_json), {
@@ -306,8 +350,15 @@ def main() -> int:
         "fallback_genera": fallback_genera,
         "excluded_species": sorted(exclude),
         "genomes": kept,
+        "genomes_selected": len(candidates),
+        "outcomes": outcomes,
+        "download_failures": download_failures,
+        "query_failures": query_failures,
     })
-    print(f"Prepared {len(kept)} reference genome(s) for skani")
+    print(
+        f"Prepared {len(kept)}/{len(candidates)} reference genome(s) for skani; "
+        f"download_failures={len(download_failures)} query_failures={len(query_failures)}"
+    )
     return 0
 
 

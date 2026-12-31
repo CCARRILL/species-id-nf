@@ -46,6 +46,10 @@
         "genome_cache_dir": {
           "type": "string",
           "description": "Cache directory for downloaded NCBI genomes."
+        },
+        "ncbi_api_key": {
+          "type": "string",
+          "description": "Optional NCBI API key. Raises the Datasets rate limit from about 3 to 10 requests/second. May also be supplied as NCBI_API_KEY."
         }
       }
     },

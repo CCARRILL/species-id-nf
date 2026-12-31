@@ -44,11 +44,20 @@ workflow SPECIES_ID {
     if (!file(params.mash_db).exists()) {
         error "Mash database not found: ${params.mash_db}. Run bin/setup_databases.sh or pass --mash_db to an existing local copy of RefSeq_bacteria_v237.msh."
     }
+    if (file(params.mash_db).size() < 1000) {
+        error "Mash database looks truncated or empty: ${params.mash_db}. A partial sketch must not be used."
+    }
     if (!file(params.assembly_report).exists()) {
         error "Assembly report not found: ${params.assembly_report}."
     }
+    if (file(params.assembly_report).size() < 20) {
+        error "Assembly report looks empty or truncated: ${params.assembly_report}."
+    }
     if (!file(params.rrna16s_fasta).exists()) {
         error "16S FASTA not found: ${params.rrna16s_fasta}. Run bin/setup_databases.sh or pass --rrna16s_fasta."
+    }
+    if (file(params.rrna16s_fasta).size() < 50) {
+        error "16S FASTA looks empty or truncated: ${params.rrna16s_fasta}."
     }
 
     VALIDATE_SAMPLESHEET(file(params.input))
@@ -196,7 +205,8 @@ workflow SPECIES_ID {
         mash_max_distance_screen: params.mash_max_distance_screen,
         rrna16s_species_pct: params.rrna16s_species_pct,
         rrna16s_genus_pct: params.rrna16s_genus_pct,
-        rrna16s_min_length_bp: params.rrna16s_min_length_bp
+        rrna16s_min_length_bp: params.rrna16s_min_length_bp,
+        ani_min_successful_comparisons: params.ani_min_successful_comparisons
     ]
     def th_file = file("${workflow.launchDir}/.species_id_thresholds.json")
     th_file.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(th))

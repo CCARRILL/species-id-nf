@@ -21,6 +21,8 @@ jobs:
           nextflow -version
       - name: Lint
         run: bash bin/lint_pipeline.sh
+      - name: Download-failure regression
+        run: python3 bin/test_download_failure_regression.py
 
   test:
     runs-on: ubuntu-latest
@@ -40,3 +42,5 @@ jobs:
           test -s results/isolate_both/isolate_both_report.txt
           test -s results/isolate_reads/isolate_reads_report.txt
           cat results/species_id_summary.tsv
+      - name: Download-failure regression
+        run: python3 bin/test_download_failure_regression.py

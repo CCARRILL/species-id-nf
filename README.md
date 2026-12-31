@@ -147,8 +147,8 @@ Scientific rationale:
 ### Verdict rules
 
 - **`confirmed <species>`**: best valid ANI `>= 95%` (AF `>= 50%`) to a single clear species, Mash agrees or supports that species within `D <= 0.05`, and 16S does not contradict at genus level.
-- **`likely novel species`**: all tested type/reference genomes have ANI `< 94%`, and Mash does not find a named RefSeq species within `D <= 0.05`.
-- **`ambiguous / check manually`**: borderline ANI, low aligned fraction, two species both `>= 95%` ANI within 0.5%, or a genus-level conflict among Mash, ANI, 16S, or rMLST.
+- **`likely novel species`**: all tested type/reference genomes have ANI `< 94%`, Mash does not find a named RefSeq species within `D <= 0.05`, **and** every selected reference genome was successfully downloaded and compared. A failed download or comparison makes this verdict unreachable.
+- **`ambiguous / check manually`**: borderline ANI, low aligned fraction, two species both `>= 95%` ANI within 0.5%, a genus-level conflict among Mash, ANI, 16S, or rMLST, or an incomplete ANI reference set.
 
 ## Outputs
 
@@ -176,8 +176,9 @@ The test profile uses tiny local fixtures (synthetic genomes, subsampled reads, 
 2. **RefSeq organism labels lag taxonomic revisions.** Mash hits inherit those labels. KT2440 is still widely labelled *Pseudomonas putida* despite reclassification to *P. alloputida*. Anchoring ANI on NCBI type-strain genomes reduces this problem but does not eliminate it.
 3. **Some species complexes ignore a strict 95% ANI boundary** (*E. coli*/*Shigella*, *Bacillus cereus* group, *Brucella*). Multi-species `>= 95%` overlaps are flagged as ambiguous.
 4. **A `likely novel species` call is a screen.** Formal description still needs dDDH confirmation on TYGS (dDDH `< 70%`, formula *d4*; Meier-Kolthoff & Göker 2019) and LPSN nomenclature checks.
-5. **Stage 3 needs network access** the first time a candidate species is seen, unless genomes are already cached or `--local_reference_dir` is set.
-6. **rMLST is optional and licence-restricted.** Without a user-supplied database or API opt-in, the pipeline proceeds on Mash, 16S, and ANI alone.
+5. **Stage 3 needs network access** the first time a candidate species is seen, unless genomes are already cached or `--local_reference_dir` is set. NCBI Datasets requests are retried with exponential backoff and jitter, and are rate-limited to about 3 requests/second without a key or 10 with `--ncbi_api_key` / `NCBI_API_KEY`.
+6. **A failed reference download is not evidence of novelty.** If any selected type/reference genome cannot be retrieved or compared, `likely novel species` is blocked. The verdict becomes `ambiguous / check manually`, and the report plus the `reference_download_failures` TSV column name the missing accessions. This is what an ambiguous-due-to-failed-downloads result means: the ANI comparison was incomplete, so the isolate may still be a known species whose type genome was not retrieved. Rerun when NCBI is reachable, or supply the missing genomes locally. At least one successful ANI comparison is required before a confirmed or novel verdict is issued. A missing or truncated Mash sketch, assembly report, or 16S FASTA fails the run at launch rather than being treated as "no hits".
+7. **rMLST is optional and licence-restricted.** Without a user-supplied database or API opt-in, the pipeline proceeds on Mash, 16S, and ANI alone.
 
 ## Reference validation (Python implementation)
 
