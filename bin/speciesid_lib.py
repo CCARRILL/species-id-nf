@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 
-PIPELINE_VERSION = "1.0.0"
+PIPELINE_VERSION = "1.0.1"
 
 
 def normalize_species_name(raw: str) -> str:
@@ -95,6 +95,31 @@ def parse_fasta_records(fasta_path: Path) -> list[tuple[str, str]]:
     if header is not None:
         records.append((header, "".join(seq_parts)))
     return records
+
+
+def fasta_is_readable(fasta_path: Path) -> tuple[bool, str]:
+    """Return whether a FASTA (plain or gzip) decompresses and contains sequence.
+
+    Cached or partially written genomes can look present on disk and still be
+    unreadable to skani, which may skip them and exit 0.
+    """
+    try:
+        records = parse_fasta_records(fasta_path)
+    except Exception as exc:
+        return False, f"could not parse FASTA: {exc}"
+    if not records:
+        return False, "FASTA contained no records"
+    total = sum(len(seq) for _, seq in records)
+    if total < 1:
+        return False, "FASTA contained no sequence"
+    allowed = set("ACGTUNRYSWKMBDHVacgtunryswkmbdhv-.")
+    for header, seq in records:
+        if not header:
+            return False, "FASTA record missing header"
+        bad = [ch for ch in seq if ch not in allowed]
+        if bad:
+            return False, f"FASTA contains non-nucleotide characters in {header}"
+    return True, ""
 
 
 def fasta_stats(fasta_path: Path) -> dict[str, Any]:
@@ -384,6 +409,19 @@ def reconcile_evidence(
     called_species: Optional[str] = None
     confidence = "low"
 
+    # Incomplete ANI evidence must never be read as novelty. A failed download
+    # or comparison means "not compared", not "compared and below threshold".
+    download_failures = list(ani_res.get("download_failures") or [])
+    query_failures = list(ani_res.get("query_failures") or [])
+    comparison_failures = list(ani_res.get("comparison_failures") or [])
+    if "comparisons_succeeded" in ani_res:
+        comparisons_succeeded = int(ani_res.get("comparisons_succeeded") or 0)
+    else:
+        comparisons_succeeded = len(ani_hits)
+    incomplete_ani = bool(download_failures or query_failures or comparison_failures)
+    min_comparisons = int(thresholds.get("ani_min_successful_comparisons", 1))
+    viable_reference_set = comparisons_succeeded >= min_comparisons
+
     if best_valid_ani and best_valid_ani["ani_pct"] >= ani_sp_th:
         top_sp = best_valid_ani["species"]
         top_ani = best_valid_ani["ani_pct"]
@@ -466,6 +504,9 @@ def reconcile_evidence(
                 confidence = "ambiguous"
         else:
             notes.append("16S rRNA was not recovered; call relies on Mash + ANI.")
+            disagreements.append(
+                "16S rRNA was not recovered, so the contamination/genus cross-check is incomplete."
+            )
 
     elif best_valid_ani and best_valid_ani["ani_pct"] >= ani_low_th:
         verdict = "ambiguous / check manually"
@@ -500,6 +541,27 @@ def reconcile_evidence(
                 f"Mash found a close RefSeq genome ({mash_best['species']}, {mash_best['accession']}, D={mash_best['distance']:.5f} <= {mash_sp_th}), "
                 f"but no NCBI type/reference genome reached {ani_low_th:.1f}% ANI (closest: {closest_ani_desc}). "
                 "This can happen if the species lacks a type-strain genome in NCBI RefSeq or if the RefSeq genome is mislabeled."
+            )
+        elif incomplete_ani or not viable_reference_set:
+            # Absence of a successful comparison is not evidence of novelty.
+            verdict = "ambiguous / check manually"
+            called_species = None
+            confidence = "incomplete_references"
+            failed_bits = []
+            if download_failures:
+                failed_bits.append("download failed for " + ", ".join(download_failures))
+            if query_failures:
+                failed_bits.append("NCBI query failed for " + ", ".join(query_failures))
+            if comparison_failures:
+                failed_bits.append("ANI comparison failed for " + ", ".join(comparison_failures))
+            if not viable_reference_set:
+                failed_bits.append(
+                    f"minimum viable reference set not met ({comparisons_succeeded} successful ANI comparison(s); need >= {min_comparisons})"
+                )
+            disagreements.append(
+                "ANI reference set is incomplete, so a likely-novel call is not allowed. "
+                + "; ".join(failed_bits)
+                + f". Closest successful comparison: {closest_ani_desc}."
             )
         else:
             verdict = "likely novel species"
@@ -541,6 +603,23 @@ def reconcile_evidence(
             "16S recovered from raw reads and 16S from the assembly matched different genera — inspect for contamination or mixed reads."
         )
 
+    if incomplete_ani and verdict.startswith("confirmed "):
+        notes.append(
+            "ANI reference set was incomplete ("
+            + ", ".join(download_failures + query_failures + comparison_failures)
+            + "), but a successful comparison already confirmed the species. Review the missing references before treating the call as exhaustive."
+        )
+    elif incomplete_ani and verdict == "likely novel species":
+        # Belt and braces: novelty is unreachable if any reference step failed.
+        verdict = "ambiguous / check manually"
+        confidence = "incomplete_references"
+        disagreements.append(
+            "ANI reference set is incomplete, so a likely-novel call is not allowed."
+        )
+
+    if not rrna_res.get("primary_best_hit") and verdict == "likely novel species":
+        notes.append("16S rRNA was not recovered; novelty rests on complete ANI and Mash evidence only.")
+
     # Optional rMLST: report alongside other evidence; never decide alone.
     rmlst_res = rmlst_res or {"status": "not_run"}
     rmlst_status = rmlst_res.get("status", "not_run")
@@ -581,4 +660,9 @@ def reconcile_evidence(
         "notes": notes,
         "disagreements": disagreements,
         "rmlst_status": rmlst_status,
+        "reference_download_failures": download_failures,
+        "reference_query_failures": query_failures,
+        "reference_comparison_failures": comparison_failures,
+        "ani_comparisons_succeeded": comparisons_succeeded,
+        "incomplete_ani_evidence": incomplete_ani or not viable_reference_set,
     }

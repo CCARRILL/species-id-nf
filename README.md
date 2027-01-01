@@ -147,16 +147,20 @@ Scientific rationale:
 ### Verdict rules
 
 - **`confirmed <species>`**: best valid ANI `>= 95%` (AF `>= 50%`) to a single clear species, Mash agrees or supports that species within `D <= 0.05`, and 16S does not contradict at genus level.
-- **`likely novel species`**: all tested type/reference genomes have ANI `< 94%`, and Mash does not find a named RefSeq species within `D <= 0.05`.
-- **`ambiguous / check manually`**: borderline ANI, low aligned fraction, two species both `>= 95%` ANI within 0.5%, or a genus-level conflict among Mash, ANI, 16S, or rMLST.
+- **`likely novel species`**: all tested type/reference genomes have ANI `< 94%`, Mash does not find a named RefSeq species within `D <= 0.05`, **and** every selected reference genome was successfully downloaded and compared. A failed download or comparison makes this verdict unreachable.
+- **`ambiguous / check manually`**: borderline ANI, low aligned fraction, two species both `>= 95%` ANI within 0.5%, a genus-level conflict among Mash, ANI, 16S, or rMLST, or an incomplete ANI reference set.
 
 ## Outputs
 
 Per sample, under `results/<sample>/`:
 
 - `<sample>_report.txt` — human-readable report
-- `<sample>_summary.tsv` — one-row summary
+- `<sample>_summary.tsv` — one-row summary, including `tygs_followup` and `tygs_reason`
 - `<sample>_results.json` — full structured evidence
+
+## TYGS follow-up
+
+Any result that is not a clean, high-confidence confirmation tells the user to follow up with TYGS ([https://tygs.dsmz.de/](https://tygs.dsmz.de/)) and gives a short reason, for example `ANI 94.5% is in the borderline zone` or `reference retrieval failed: rerun first, then TYGS if still unresolved`. A clean confirmation gets no TYGS message. This is advisory only: thresholds and verdicts are unchanged. See [docs/tygs.md](docs/tygs.md).
 
 Combined:
 
@@ -176,8 +180,9 @@ The test profile uses tiny local fixtures (synthetic genomes, subsampled reads, 
 2. **RefSeq organism labels lag taxonomic revisions.** Mash hits inherit those labels. KT2440 is still widely labelled *Pseudomonas putida* despite reclassification to *P. alloputida*. Anchoring ANI on NCBI type-strain genomes reduces this problem but does not eliminate it.
 3. **Some species complexes ignore a strict 95% ANI boundary** (*E. coli*/*Shigella*, *Bacillus cereus* group, *Brucella*). Multi-species `>= 95%` overlaps are flagged as ambiguous.
 4. **A `likely novel species` call is a screen.** Formal description still needs dDDH confirmation on TYGS (dDDH `< 70%`, formula *d4*; Meier-Kolthoff & Göker 2019) and LPSN nomenclature checks.
-5. **Stage 3 needs network access** the first time a candidate species is seen, unless genomes are already cached or `--local_reference_dir` is set.
-6. **rMLST is optional and licence-restricted.** Without a user-supplied database or API opt-in, the pipeline proceeds on Mash, 16S, and ANI alone.
+5. **Stage 3 needs network access** the first time a candidate species is seen, unless genomes are already cached or `--local_reference_dir` is set. NCBI Datasets requests are retried with exponential backoff and jitter, and are rate-limited to about 3 requests/second without a key or 10 with `--ncbi_api_key` / `NCBI_API_KEY`.
+6. **Incomplete reference evidence is not novelty.** A failed NCBI candidate search, a failed genome download, or a reference that `skani` silently skipped are all missing comparisons, not below-threshold comparisons. Any of these blocks `likely novel species` and yields `ambiguous / check manually`. The report and the `reference_download_failures`, `reference_query_failures`, and `reference_comparison_failures` TSV columns name what was missing. An ambiguous-due-to-failed-downloads result means the isolate may still be a known species whose type genome was not retrieved or compared. Rerun when NCBI is reachable, or supply the missing genomes locally. Cached genomes are checked to ensure they decompress and parse as FASTA before use. A successful NCBI search that returns no assemblies is recorded as an empty result, not as a failure. At least one successful ANI comparison is required before a confirmed or novel verdict is issued. A missing or truncated Mash sketch, assembly report, or 16S FASTA fails the run at launch rather than being treated as "no hits".
+7. **rMLST is optional and licence-restricted.** Without a user-supplied database or API opt-in, the pipeline proceeds on Mash, 16S, and ANI alone.
 
 ## Reference validation (Python implementation)
 

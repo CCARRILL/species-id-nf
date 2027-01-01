@@ -18,6 +18,8 @@ for f in "${need[@]}"; do
 done
 
 python3 -m py_compile bin/*.py
+python3 bin/test_download_failure_regression.py
+python3 bin/test_tygs_advice.py
 
 bash -n bin/setup_databases.sh
 bash -n bin/lint_pipeline.sh

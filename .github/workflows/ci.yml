@@ -21,6 +21,10 @@ jobs:
           nextflow -version
       - name: Lint
         run: bash bin/lint_pipeline.sh
+      - name: Download-failure regression
+        run: python3 bin/test_download_failure_regression.py
+      - name: TYGS advisory tests
+        run: python3 bin/test_tygs_advice.py
 
   test:
     runs-on: ubuntu-latest
@@ -40,3 +44,9 @@ jobs:
           test -s results/isolate_both/isolate_both_report.txt
           test -s results/isolate_reads/isolate_reads_report.txt
           cat results/species_id_summary.tsv
+          awk -F'\t' 'NR==1 {for (i=1;i<=NF;i++) if ($i=="tygs_followup") c=i} NR>1 {if ($c!="no") {print; exit 1}}' results/species_id_summary.tsv
+          ! grep -q "TYGS FOLLOW-UP" results/isolate_asm/isolate_asm_report.txt
+      - name: Download-failure regression
+        run: python3 bin/test_download_failure_regression.py
+      - name: TYGS advisory tests
+        run: python3 bin/test_tygs_advice.py

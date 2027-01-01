@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from speciesid_lib import PIPELINE_VERSION, dump_json, reconcile_evidence  # noqa: E402
+from tygs_advice import tygs_followup  # noqa: E402
 
 
 def main() -> int:
@@ -40,6 +41,8 @@ def main() -> int:
         rmlst = json.loads(Path(args.rmlst_json).read_text())
 
     rec = reconcile_evidence(mash, rrna, ani, thresholds, rmlst)
+    tygs = tygs_followup(rec, mash, rrna, ani)
+    rec["tygs_followup"] = tygs
     full = {
         "sample": args.sample,
         "pipeline_version": PIPELINE_VERSION,
@@ -85,6 +88,14 @@ def main() -> int:
         "assembly_bp": asm_stats.get("total_bp", ""),
         "assembly_contigs": asm_stats.get("contigs", ""),
         "disagreements_count": len(rec.get("disagreements", [])),
+        "reference_download_failures": ",".join(rec.get("reference_download_failures") or []),
+        "reference_query_failures": ",".join(rec.get("reference_query_failures") or []),
+        "reference_comparison_failures": ",".join(rec.get("reference_comparison_failures") or []),
+        "ani_comparisons_succeeded": rec.get("ani_comparisons_succeeded", ""),
+        "incomplete_ani_evidence": rec.get("incomplete_ani_evidence", False),
+        "rrna16s_recovered": bool(r16s_b),
+        "tygs_followup": "yes" if tygs["recommended"] else "no",
+        "tygs_reason": "; ".join(tygs["reasons"]),
     }
     tsv_path = outdir / f"{args.sample}_summary.tsv"
     with tsv_path.open("w", encoding="utf-8", newline="") as fh:
@@ -133,6 +144,21 @@ def main() -> int:
             )
     else:
         lines.append("  - No skani hits above 15% aligned fraction.")
+    download_failures = ani.get("download_failures") or []
+    query_failures = ani.get("query_failures") or []
+    comparison_failures = ani.get("comparison_failures") or []
+    if download_failures or query_failures or comparison_failures:
+        lines.append("  REFERENCE RETRIEVAL FAILURES (incomplete ANI evidence; novelty calls are blocked):")
+        for acc in download_failures:
+            lines.append(f"    ! download failed: {acc}")
+        for item in query_failures:
+            lines.append(f"    ! NCBI query failed: {item}")
+        for acc in comparison_failures:
+            lines.append(f"    ! ANI comparison failed: {acc}")
+    else:
+        lines.append(
+            f"  Successful ANI comparisons: {ani.get('comparisons_succeeded', ani.get('reference_genomes_tested', 0))}"
+        )
 
     lines += [
         "",
@@ -170,6 +196,11 @@ def main() -> int:
             lines.append(f"  ! {item}")
     else:
         lines.append("  (No cross-evidence conflicts detected.)")
+    if tygs["recommended"]:
+        lines += ["", "TYGS FOLLOW-UP"]
+        lines.append(f"  Submit this isolate to TYGS ({tygs['url']}).")
+        for reason in tygs["reasons"]:
+            lines.append(f"  * {reason}")
     lines += [
         "",
         "LIMITATIONS",
