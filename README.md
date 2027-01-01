@@ -155,8 +155,12 @@ Scientific rationale:
 Per sample, under `results/<sample>/`:
 
 - `<sample>_report.txt` — human-readable report
-- `<sample>_summary.tsv` — one-row summary
+- `<sample>_summary.tsv` — one-row summary, including `tygs_followup` and `tygs_reason`
 - `<sample>_results.json` — full structured evidence
+
+## TYGS follow-up
+
+Any result that is not a clean, high-confidence confirmation tells the user to follow up with TYGS ([https://tygs.dsmz.de/](https://tygs.dsmz.de/)) and gives a short reason, for example `ANI 94.5% is in the borderline zone` or `reference retrieval failed: rerun first, then TYGS if still unresolved`. A clean confirmation gets no TYGS message. This is advisory only: thresholds and verdicts are unchanged. See [docs/tygs.md](docs/tygs.md).
 
 Combined:
 
